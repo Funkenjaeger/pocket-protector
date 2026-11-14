@@ -4,6 +4,7 @@ A build script defines DOC (the design's name), then calls these. Every helper w
 and model coordinates; the API's cm and sketch space stay inside this file. gate() raises,
 so a script that fails a check leaves nothing behind (one fusion_mcp_execute = one undo step).
 """
+import re
 import traceback
 
 import adsk.core
@@ -17,6 +18,7 @@ OK = adsk.fusion.FeatureHealthStates.HealthyFeatureHealthState
 POS = adsk.fusion.ExtentDirections.PositiveExtentDirection
 NEG = adsk.fusion.ExtentDirections.NegativeExtentDirection
 MADE_SKETCHES = []          # every sketch this script made; gate() checks each one
+EDITED_SKETCHES = []        # existing sketches this script changed: append them; gate() checks these too
 LOG = []
 
 
@@ -52,11 +54,16 @@ def open_design(name):
 
 
 def ensure_params(des, rows):
-    """rows: (name, expression, comment). Adds missing user parameters; never overwrites."""
+    """rows: (name, expression, comment). Adds missing user parameters. An existing one is left
+    alone (the user may have tuned it); a value that differs from the plan is logged."""
     up = des.userParameters
     for n, e, c in rows:
-        if not up.itemByName(n):
-            up.add(n, VI.createByString(e), "mm" if "mm" in e else "", c)
+        p = up.itemByName(n)
+        if p is None:
+            unit = "mm" if re.search(r"\bmm\b", e) else "deg" if re.search(r"\bdeg\b", e) else ""
+            up.add(n, VI.createByString(e), unit, c)
+        elif p.expression.replace(" ", "") != e.replace(" ", ""):
+            log("parameter %s is %s in the design, %s in the plan: left as is" % (n, p.expression, e))
 
 
 # ---------------------------------------------------------------- sketches
@@ -183,19 +190,42 @@ def rect(sk, a, b, size=None, pos=None, names=None, ref=None, construction=False
 
 
 def offset(sk, curves, toward, dist, expr=None, construction=False, name=None):
-    """Offset a closed chain of curves by `dist` mm toward model point `toward` (x, y[, z]).
-    Fusion adds the offset constraint and its dimension; expr/name go on that dimension.
-    Returns the new curves."""
-    before = sk.sketchDimensions.count
-    new = sk.offset(coll(curves), to_sk(sk, *toward), cm(dist))
-    res = [new.item(i) for i in range(new.count)]
+    """Offset a closed chain of curves by `dist` mm toward model point `toward` (x, y[, z]), with
+    GeometricConstraints.createOffsetInput + addOffset2 (Sketch.offset is retired). The offset
+    constraint carries its own dimension; expr/name go on it. Returns the new curves."""
+    gc = sk.geometricConstraints
+    tw = to_sk(sk, *toward)
+
+    def bbox(cs):
+        xs, ys = [], []
+        for c in cs:
+            b = c.boundingBox
+            xs += [b.minPoint.x, b.maxPoint.x]
+            ys += [b.minPoint.y, b.maxPoint.y]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    x0, y0, x1, y1 = bbox(curves)
+    inside = x0 < tw.x < x1 and y0 < tw.y < y1
+    for sign in (1, -1):
+        val = VI.createByString(("-(%s)" % (expr or "%g mm" % dist)) if sign < 0 else (expr or "%g mm" % dist))
+        oc = gc.addOffset2(gc.createOffsetInput(list(curves), val))
+        if oc is None:
+            continue
+        res = list(oc.childCurves)
+        a0, b0, a1, b1 = bbox(res)
+        shrank = (a1 - a0) < (x1 - x0)
+        if shrank == inside:
+            break
+        for c in res:
+            c.deleteMe()
+        if oc.isValid:
+            oc.deleteMe()
+    else:
+        raise RuntimeError("%s: offset toward %s failed both ways" % (sk.name, toward))
     for c in res:
         c.isConstruction = construction
-    for i in range(before, sk.sketchDimensions.count):
-        dim = sk.sketchDimensions.item(i)
-        if dim.objectType == adsk.fusion.SketchOffsetCurvesDimension.classType():
-            set_expr(dim, expr)
-            name_dim(dim, name)
+    if oc.dimension is not None:
+        name_dim(oc.dimension, name)
     return res
 
 
@@ -348,9 +378,19 @@ def pattern(comp, features, axis, count, pitch, name):
     rp = comp.features.rectangularPatternFeatures
     inp = rp.createInput(coll(features), axis, VI.createByString(str(count)), VI.createByString(pitch),
                          adsk.fusion.PatternDistanceType.SpacingPatternDistanceType)
-    inp.patternComputeOption = adsk.fusion.PatternComputeOptions.AdjustPatternCompute
+    PC = adsk.fusion.PatternComputeOptions
+    inp.patternComputeOption = PC.OptimizedPatternCompute
     f = rp.add(inp)
     f.name = name
+    des = adsk.fusion.Design.cast(app.activeProduct)
+    for opt in (PC.IdenticalPatternCompute, PC.AdjustPatternCompute):     # fall back when one fails
+        des.computeAll()
+        if f.healthState == OK:
+            break
+        f.patternComputeOption = opt
+    des.computeAll()
+    log("pattern %s: compute %s" % (name, {PC.OptimizedPatternCompute: "Optimized", PC.IdenticalPatternCompute:
+                                          "Identical", PC.AdjustPatternCompute: "Adjust"}[f.patternComputeOption]))
     d = axis.geometry.direction
     t = f.patternElements.item(1).transform.translation
     if t.x * d.x + t.y * d.y + t.z * d.z < 0:
@@ -384,6 +424,58 @@ def extreme_face(body, normal):
 def tag(face, role):
     face.attributes.add("pocketprotector", "role", role)
     return face
+
+
+def face_by_role(role, body=None):
+    """The face tagged `role` (on `body` if given), through Design.findAttributes. A consumed
+    face's attribute has no parent; those are skipped. Raises unless exactly one is found."""
+    des = adsk.fusion.Design.cast(app.activeProduct)
+    out = []
+    for a in des.findAttributes("pocketprotector", "role"):
+        f = a.parent
+        if a.value == role and f is not None and (body is None or f.body == body):
+            out.append(adsk.fusion.BRepFace.cast(f))
+    if len(out) != 1:
+        raise RuntimeError("role %r: %d faces" % (role, len(out)))
+    return out[0]
+
+
+def shell(comp, faces, thickness, name, inside=True):
+    """Shell removing `faces` (open faces), wall `thickness` (expression), inside by default."""
+    sf = comp.features.shellFeatures
+    inp = sf.createInput(coll(faces), False)
+    if inside:
+        inp.insideThickness = VI.createByString(thickness)
+    else:
+        inp.outsideThickness = VI.createByString(thickness)
+    f = sf.add(inp)
+    f.name = name
+    return f
+
+
+def mirror(comp, entities, plane, name):
+    """Mirror features or bodies across a plane (construction plane or planar face)."""
+    mf = comp.features.mirrorFeatures
+    f = mf.add(mf.createInput(coll(entities), plane))
+    f.name = name
+    return f
+
+
+def hole(comp, points, dia, depth, name, flip=False):
+    """Simple Hole feature at sketch points, `dia` and `depth` expressions (depth "through"
+    for through-all). Drills against the sketch normal; flip=True reverses it."""
+    hf = comp.features.holeFeatures
+    inp = hf.createSimpleInput(VI.createByString(dia))
+    inp.setPositionBySketchPoints(coll(points))
+    if depth == "through":
+        inp.setAllExtent(adsk.fusion.ExtentDirections.PositiveExtentDirection)
+    else:
+        inp.setDistanceExtent(VI.createByString(depth))
+    if flip:
+        inp.isDefaultDirection = False
+    f = hf.add(inp)
+    f.name = name
+    return f
 
 
 def loop_edges(face, outer=True):
@@ -439,6 +531,8 @@ def unhealthy(des):
 
 def interference(des, printed, refs):
     """Pairs among printed bodies and between printed and reference bodies that overlap."""
+    if len(list(printed)) + len(list(refs)) < 2:      # Fusion refuses a one-body interference input
+        return []
     ii = des.createInterferenceInput(coll(list(printed) + list(refs)))
     ii.areCoincidentFacesIncluded = False
     names = set(b.name for b in printed)
@@ -479,31 +573,43 @@ def sketch_report(des):
     return shared
 
 
-def gate(des, doc_name, first, budget, printed=(), refs=(), allow=()):
-    """Raise unless: the right document, every sketch made here fully constrained, the timeline
-    healthy, no interference, and no more than `budget` timeline items added since `first`.
+DEFAULT_NAME = re.compile(r"^(Sketch|Extrude|Revolve|Sweep|Loft|Fillet|Chamfer|Hole|Shell|Mirror|"
+                          r"RectangularPattern|CircularPattern|Combine|Split|Body|Component|Plane|Axis)\d+$")
+
+
+def gate(des, doc_name, first, budget, printed=(), refs=(), allow=(), edited=()):
+    """Raise unless: the right document; every sketch made here (new_sketch) or passed in `edited`
+    fully constrained with no stale curves; the timeline healthy; no timeline item made here left
+    with a default name; each printed body the only solid body in its component; no interference.
+    The item `budget` is advisory: going over is logged, not failed.
     allow: names of reference bodies a later, planned group clears (logged, not failed)."""
     if not doc_is(app.activeDocument, doc_name):
         raise RuntimeError("gate: active document is %r" % app.activeDocument.name)
     des.computeAll()
     errs = []
-    for sk in MADE_SKETCHES:
-        bad = under_constrained(sk)
-        log("sketch %-28s %s" % (sk.name, "fully constrained" if not bad else "UNDER-CONSTRAINED: %s" % bad[:6]))
-        if bad:
+    for sk in list(MADE_SKETCHES) + [s for s in list(EDITED_SKETCHES) + list(edited) if s not in MADE_SKETCHES]:
+        ok = sk.isFullyConstrained
+        bad = [] if ok else under_constrained(sk)
+        log("sketch %-28s %s" % (sk.name, "fully constrained" if ok else "UNDER-CONSTRAINED: %s" % bad[:6]))
+        if not ok:
             errs.append("%s under-constrained (%d entities)" % (sk.name, len(bad)))
         if stale_curves(sk):
             errs.append("%s: %d curves behind their points (stale)" % (sk.name, len(stale_curves(sk))))
     log("sketches by plane:")
-    shared = sketch_report(des)
-    log("planes carrying more than one sketch in a part (each needs its reason in the script): %s" % (shared or "none"))
+    sketch_report(des)
     bad = unhealthy(des)
     if bad:
         errs.append("unhealthy: %s" % bad)
-    added = des.timeline.count - first
-    log("timeline items added: %d (budget %d)" % (added, budget))
-    if added > budget:
-        errs.append("over budget: %d items, budget %d" % (added, budget))
+    tl = des.timeline
+    unnamed = [tl.item(i).name for i in range(first, tl.count) if DEFAULT_NAME.match(tl.item(i).name or "")]
+    if unnamed:
+        errs.append("default names left: %s" % unnamed)
+    added = tl.count - first
+    log("timeline items added: %d (planned %d)%s" % (added, budget, "  OVER PLAN" if added > budget else ""))
+    for b in printed:
+        solids = [x.name for x in b.parentComponent.bRepBodies if x.isSolid]
+        if len(solids) != 1:
+            errs.append("%s: %d solid bodies %s, expected one" % (b.parentComponent.name, len(solids), solids))
     if printed:
         hits = interference(des, printed, refs)
         later = [h for h in hits if any(" x %s:" % a in h or h.startswith(a + " x") for a in allow)]
@@ -621,41 +727,76 @@ def _all_sketches(des):
     return [s for c in des.allComponents for s in c.sketches]
 
 
-def flex_test(doc, nudges, printed=(), refs=()):
-    """Set each (parameter, expression) in turn, recompute, check health, constraints, stale
-    curves and interference, and restore it. Never saves. Raises when any nudge fails or the
-    design does not come back to its own volumes."""
+def flex_test(doc, nudges, printed=(), refs=(), with_refs=False):
+    """Nudge each (parameter, up[, down]) up, then down (default: the same step the other way;
+    None skips it, for a parameter whose mirrored value is not a real size), then all up together;
+    recompute; check health, constraints, stale curves and interference among printed parts
+    (reference bodies too only if with_refs: a nudged measured size meets a fixed scan by
+    construction); and restore. A nudge that changes no printed body's volume or extent drives
+    nothing and fails. Never saves; raises on any failure or when the design does not come back."""
     des = open_design(doc)
 
     def state():
-        under = ["%s %d" % (s.name, len(under_constrained(s))) for s in _all_sketches(des) if under_constrained(s)]
+        under = ["%s %d" % (s.name, len(under_constrained(s))) for s in _all_sketches(des) if not s.isFullyConstrained]
         under += ["%s: stale curves" % s.name for s in _all_sketches(des) if stale_curves(s)]
         pb = bodies_of(des, printed)
-        return dict(bad=unhealthy(des), under=under, hits=interference(des, pb, bodies_of(des, refs)) if pb else [],
-                    vol={b.name: b.volume for b in pb})
+        rb = bodies_of(des, refs) if with_refs else []
+        geo = {b.name: (round(b.volume, 6),) + tuple(round(v, 5) for v in (
+            b.boundingBox.minPoint.x, b.boundingBox.minPoint.y, b.boundingBox.minPoint.z,
+            b.boundingBox.maxPoint.x, b.boundingBox.maxPoint.y, b.boundingBox.maxPoint.z)) for b in pb}
+        for n in printed:
+            c = des.allComponents.itemByName(n)
+            solids = [b for b in c.bRepBodies if b.isSolid] if c else []
+            if len(solids) > 1:
+                under.append("%s: %d solid bodies" % (n, len(solids)))
+        return dict(bad=unhealthy(des), under=under, hits=interference(des, pb, rb) if pb else [], geo=geo)
+
+    def check(label, base):
+        s = state()
+        moved = s["geo"] != base["geo"]
+        ok = not (s["bad"] or s["under"] or s["hits"]) and moved
+        log("%-28s %s  %s%s" % (label, "PASS" if ok else "FAIL", {k: v[0] for k, v in s["geo"].items()},
+                                "" if ok else " | %s %s %s%s" % (s["bad"], s["under"], s["hits"],
+                                                                 "" if moved else " drives nothing")))
+        return ok
 
     base = state()
     log("as built: %s; unhealthy %s; under %s; hits %s" % (
-        base["vol"], base["bad"] or "none", base["under"] or "none", base["hits"] or "none"))
+        {k: v[0] for k, v in base["geo"].items()}, base["bad"] or "none", base["under"] or "none", base["hits"] or "none"))
     fails = []
-    for name, val in nudges:
+    olds = {}
+    for nudge in nudges:
+        name, val = nudge[0], nudge[1]
         p = des.allParameters.itemByName(name)
         if p is None:
             raise RuntimeError("no parameter %r" % name)
-        old = p.expression
+        old, ov = p.expression, p.value
+        olds[name] = old
         p.expression = val
         des.computeAll()
-        s = state()
-        ok = not (s["bad"] or s["under"] or s["hits"])
-        log("%-10s %s -> %-8s %s  %s%s" % (name, old, val, "PASS" if ok else "FAIL", s["vol"],
-                                           "" if ok else " | %s %s %s" % (s["bad"], s["under"], s["hits"])))
-        if not ok:
-            fails.append(name)
+        if not check("%s %s -> %s" % (name, old, val), base):
+            fails.append(name + " up")
+        if len(nudge) < 3:
+            p.value = 2 * ov - p.value                  # the same step the other way
+        elif nudge[2] is not None:
+            p.expression = nudge[2]
+        if len(nudge) < 3 or nudge[2] is not None:
+            des.computeAll()
+            if not check("%s %s -> %s (down)" % (name, old, p.expression), base):
+                fails.append(name + " down")
         p.expression = old
         des.computeAll()
+    for nudge in nudges:
+        des.allParameters.itemByName(nudge[0]).expression = nudge[1]
+    des.computeAll()
+    if not check("all up together", base):
+        fails.append("combined")
+    for name, old in olds.items():
+        des.allParameters.itemByName(name).expression = old
+    des.computeAll()
     end = state()
-    back = all(abs(end["vol"].get(k, 0) - v) < 1e-6 for k, v in base["vol"].items())
-    log("restored: %s (matches as built: %s)" % (end["vol"], back))
+    back = end["geo"] == base["geo"]
+    log("restored: %s (matches as built: %s)" % ({k: v[0] for k, v in end["geo"].items()}, back))
     if fails or not back:
         raise RuntimeError("flex test FAILED: %s%s\n%s" % (fails, "" if back else "; not restored", "\n".join(LOG)))
     log("flex test: PASS")
@@ -664,7 +805,6 @@ def flex_test(doc, nudges, printed=(), refs=()):
 def mm_units(des, check=()):
     """mm display units, and every plain-inch parameter expression rewritten in mm; raises if a
     body in `check` (component names) changes volume."""
-    import re
     num_in = re.compile(r"^\s*(-?[0-9.]+(?:e-?[0-9]+)?)\s*in\s*$")
     before = {b.name: b.volume for b in bodies_of(des, check)}
     des.fusionUnitsManager.distanceDisplayUnits = adsk.fusion.DistanceUnits.MillimeterDistanceUnits

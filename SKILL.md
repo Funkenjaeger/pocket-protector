@@ -1,6 +1,6 @@
 ---
 name: pocket-protector
-description: Makes the agent model solids in Fusion 360, through Fusion's MCP server, the way an experienced engineer would: the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
+description: Steers the agent toward published parametric-modeling practice when it builds solids in Fusion 360 through Fusion's MCP server: the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
 ---
 
 # pocket-protector
@@ -9,7 +9,9 @@ The model carries the design intent; a script is only how it gets typed in. A
 design is right when the user can change one driving value in Fusion's timeline
 and everything that should follow it does, with no script rerun. Code
 patterns for the usual sketches and for the group, flex and finish scripts are
-in `references/recipes.md`.
+in `references/recipes.md`. The rules come from one enclosure project checked
+against published guidance (sources in `README.md`); API behavior marked
+"observed" was seen in Fusion 2706.1.17 and is not documented by Autodesk.
 
 ## Reaching Fusion
 
@@ -38,28 +40,28 @@ user's live Fusion, on their screen.
    with `tools/fx.py build SCRIPT.py`, which prepends `lib/fusion_helpers.py`;
    `--pre FILE` adds shared lookups and `--group NAME` sets `GROUP`.
    Done when the gate passes and the script printed its report.
-4. **Flex test** after new work and major revisions (not every save): nudge two
-   or three driving parameters, recompute, check health, restore
-   (`flex_test()`). Done when the model rebuilt healthy at the nudged values
-   and is back at its own.
+4. **Flex test** after new work and major revisions (not every save): nudge the
+   driving parameters up, down and all together, recompute, check, restore
+   (`flex_test()`). A nudge must change the parts; one that changes nothing
+   drives nothing and fails. Done when every nudge rebuilt healthy, one solid
+   per part, and the model is back at its own volumes.
 5. **Save and show.** Save with a version comment naming the group; a
    screenshot goes with any change to the outside shape.
 
 ## Rules
 
-1. **The skeleton holds shared inputs only.** One sketch on an origin plane in
-   the root component, holding what more than one part depends on and nothing
-   derivable: measured outlines, placement decisions, standards, and geometry
-   two parts must share (the screw points the box columns and the tray holes
-   both use). An offset, clearance, wall or inset is derived: it is made where
-   it is used, as an Offset or a feature value. Geometry only one part uses
-   lives in that part's sketch.
-2. **One sketch per plane and purpose.** Features of one part on one plane share
-   one sketch, picking their profiles from it. A second sketch on the same
-   plane needs a reason: a different moment in the design's evolution, or new
-   geometry that would split a profile an earlier feature already uses (a pocket
-   outline crossed by deck slots). Timeline groups organize features; they never
-   set the sketch count.
+1. **The skeleton holds shared inputs only.** As few sketches as the planes
+   need, on origin planes in the root component, holding what more than one
+   part depends on and nothing derivable: measured outlines, placement
+   decisions, standards, and geometry two parts must share (the screw points
+   the box columns and the tray holes both use). An offset, clearance, wall or
+   inset is derived: it is made where it is used, as an Offset or a feature
+   value. Geometry only one part uses lives in that part's sketch.
+2. **Sketches follow purpose.** Features of one part on one plane may share a
+   sketch when they share geometry, or take one sketch each when that keeps
+   the profiles simple. Split a sketch when new geometry would cut a profile
+   an earlier feature uses (a pocket outline crossed by deck slots). Timeline
+   groups organize features; they never set the sketch count.
 3. **Fully constrained by relationships, then dimensions.** Every sketch ends
    with every curve and point fully constrained. Relationships carry the intent
    and replace dimensions wherever the intent is a relationship: center with a
@@ -68,32 +70,38 @@ user's live Fusion, on their screen.
    are left for the real inputs and are written as parameter expressions. A
    dimension Fusion refuses is over-constraint: remove the conflicting
    relationship, never skip the dimension.
-4. **Features over sketch geometry.** Shell for walls, Rectangular or Circular
-   Pattern for repeats (one seed, count and pitch as parameters), Mirror for
-   symmetric pairs, Hole for fastener holes and inserts, Split Body or Combine to
-   make separate printed parts.
-5. **Stable references.** Sketch on origin planes or on planar faces found by
-   role. An extrude reaches its start and end with start offsets and Extent To
-   Object, not with a plane made to host it. Faces later features need get a
-   role attribute when made (`face.attributes.add("pocketprotector", "role", "deckTop")`)
-   and are found by it. Faces beat edges, edges beat vertices. Locate a
-   feature from the geometry it serves (a relief from its wall's line), never
-   from the origin, or it stays put when that geometry moves.
+4. **Features over sketch geometry.** Shell for walls (`shell()`), Rectangular
+   or Circular Pattern for repeats (`pattern()`: one seed, count and pitch as
+   parameters), Mirror for symmetric pairs (`mirror()`), Hole for fastener
+   holes and inserts (`hole()`), Split Body or Combine to make separate printed
+   parts.
+5. **Stable references.** Sketch on origin planes first, then on offset
+   planes driven by a parameter, then on planar faces found by role. An extrude
+   reaches its start and end with start offsets and Extent To Object rather
+   than a plane made only to host it. Faces later features need get a role
+   when made (`tag(face, "deckTop")`) and are found by it (`face_by_role`).
+   Faces beat edges, edges beat vertices. Locate a feature from the geometry
+   it serves (a relief from its wall's line); dimension to the origin or a
+   reference plane when that is the intent.
 6. **Few parameters.** User parameters are for values the user is likely to tune:
    fit clearances, the measured size of the held thing, fastener sizes,
-   print-tuning values, counts and pitches of patterns. Everything else is a
+   print-tuning values, counts and pitches of patterns, and any value used in
+   two places. Everything else is a
    dimension in a sketch or a feature, editable in the timeline. No geometry
    constant lives only in Python.
 7. **Components, top-down.** Each printed part is a component; reference
    geometry (an envelope, the scan mesh) sits in its own component. Parts refer
    to the skeleton, never to another part's features.
-8. **Finish last.** Fillets and chamfers close each part's timeline, after
-   every cut, as one fillet and one chamfer feature with several edge sets.
-   Their edges are chosen from faces found by role.
+8. **Finish late.** Cosmetic fillets and chamfers come after the cuts, larger
+   radii first, grouped by size into few features. Rounds that walls must
+   follow (a shelled box's outside corners) go before the Shell, and draft
+   before fillets. Edges are chosen from faces found by role or direction.
 9. **One design, edited in place.** Build one design and change it by changing
    values. Never a fresh document per rebuild. Deleting and rebuilding a
    feature, or appending a feature that patches an earlier one, needs a reason
-   in the change report.
+   in the change report. `build_group()` replaces a group only when rerun
+   straight after building it; a later change sets values or edits sketches in
+   place (append them to `EDITED_SKETCHES` so the gate checks them).
 
 ## Modeling plan template
 
@@ -110,18 +118,21 @@ Checks: <interference pairs>, <flex parameters and nudges>
 ## What `gate()` checks
 
 - The active document's name matches the design (the user may have other designs open).
-- Every sketch the script made or edited is fully constrained, with no curve
-  left behind its points (`stale_curves`).
-- A second sketch on one plane of one part carries its reason in the script.
+- Every sketch the script made (`new_sketch`) or registered in
+  `EDITED_SKETCHES` is fully constrained (`Sketch.isFullyConstrained`), with
+  no curve left behind its points (`stale_curves`).
 - Every timeline item is healthy after `computeAll()` (skip `isGroup` items:
   a group reports no health of its own).
+- No timeline item the script made keeps a default name ("Extrude12").
+- Each printed component holds exactly one solid body.
 - No interference between printed parts and the reference bodies
   (`areCoincidentFacesIncluded = False`).
-- The script added no more timeline items than its group's budget.
+- The item count against the plan's budget is logged; going over is a
+  question for the change report, not a failure.
 
-The report each script prints: group name, items added against budget, each
-sketch and its constraint state, parameters introduced, gate results, and the
-flex test result when one ran.
+The report each script prints: group name, items added against the plan, each
+sketch and its constraint state, sketches by plane, parameters that differ
+from the plan, gate results, and the flex test result when one ran.
 
 ## API gotchas
 
@@ -133,7 +144,7 @@ flex test result when one ran.
   `face.evaluator.getNormalAtPoint(face.pointOnFace)`.
 - `addTwoPointRectangle` adds no horizontal or vertical constraints; `rect()`
   adds them.
-- A circle created with a projected point as its own center follows the point
+- Observed: a circle created with a projected point as its own center follows the point
   on screen but never rebuilds its geometry or profiles, so its features stop
   following the skeleton. Give it its own center and a Coincident constraint
   (`circles_on` does); `gate()` flags the stale case (`stale_curves`).
@@ -141,16 +152,22 @@ flex test result when one ran.
   profile with `profiles_smallest`, never `profiles_all`.
 - Pick profiles in a busy XY sketch by the smallest bounding box holding a point
   (`profile_at`): ranking by area picks a wall ring over the pocket inside it.
-- `sketch.offset(curves, dirPoint, dist)` adds the offset constraint and its
-  dimension (`offset()` sets the expression); a construction diagonal with a
-  MidPoint constraint centers a rectangle without position dimensions
-  (`rect(center=...)`).
+- `Sketch.offset` is retired (September 2024): `offset()` uses
+  `geometricConstraints.createOffsetInput` and `addOffset2`, whose
+  OffsetConstraint carries its dimension. A positive value offsets to the right
+  of the curves' direction, so `offset()` checks the side and flips if needed.
+- A construction diagonal with a MidPoint constraint centers a rectangle
+  without position dimensions (`rect(center=...)`).
 - Crossing ribs enclose empty cells that are profiles too: pick rib profiles by
   containment in a rib rectangle, never as "everything else".
-- A face sketch's `referencePlane` throws unless the timeline is rolled back;
-  read its frame (`xDirection`, `yDirection`, `origin`) instead.
-- Rectangular Pattern of a cut through a wall fails with Identical compute; use
-  Adjust (the helper's default).
+- Observed: a face sketch's `referencePlane` throws unless the timeline is
+  rolled back (the docs say only that it is valid when `isParametric`); read
+  its frame (`xDirection`, `yDirection`, `origin`) instead.
+- Pattern compute: Optimized is fastest, Identical is for when Optimized is
+  not possible, and Adjust (per-instance extents) is slowest. `pattern()`
+  tries them in that order and logs the one that held.
+- Observed: `createInterferenceInput` refuses fewer than two bodies;
+  `interference()` returns no hits then.
 - A new design may default to inches, which turns every numeric dimension into
   "5.039 in": set `fusionUnitsManager.distanceDisplayUnits` to mm right after
   `documents.add`.
@@ -159,14 +176,14 @@ flex test result when one ran.
   one timeline item.
 - Fusion adds alignment constraints between plain circles that share an X or Y
   position; locate repeats from projected points instead.
-- A collapsed timeline group counts as one item in `timeline.count`; group each
+- Observed: a collapsed timeline group counts as one item in `timeline.count`; group each
   script's items from its starting count to the end before the next script.
 - Each feature's timeline name differs from its feature name (Fusion appends
   " (1)" and the like): find features by `features.itemByName`, timeline items
   by scanning `timeline` names.
 - `TimelineObject.canReorder(index)` and `reorder(index)` take an index.
   `timeline.timelineGroups.add(first, last)` takes indices too.
-- Each `fusion_mcp_execute` is one undo step and all-or-nothing. One Ctrl+Z in
+- Observed: each `fusion_mcp_execute` is one undo step and all-or-nothing. One Ctrl+Z in
   the user's window removes a whole script's edit while the saved cloud version
   keeps it: when "I don't see X" comes up, compare the open timeline with
   `dataFile.versions` before rebuilding anything.

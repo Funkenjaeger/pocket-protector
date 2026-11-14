@@ -6,8 +6,10 @@ it encodes. Names (`panelW`, `"Tray"`) are placeholders.
 
 ## A group script
 
-Every group is one script built around `build_group`. Rerunning the script
-replaces its own group; any failed check rolls back the whole run.
+Every group is one script built around `build_group`. Rerunning it straight
+after a build replaces that group; a failed check stops the run, and Fusion
+undoes it as one step (observed). A script that edits an existing sketch
+appends it to `EDITED_SKETCHES` so the gate checks it.
 
 ```python
 DOC = "my-design"
@@ -57,16 +59,25 @@ f = extrude(T, profiles_all(sk), OP.NewBodyFeatureOperation, "tray block", "deck
 extrude(T, profile_at(sk, 117.1, 70.95), OP.CutFeatureOperation, "pocket", "deckBot", bodies=[f.bodies.item(0)])
 ```
 
-## Holes on shared points
+## Holes and columns on shared points
 
-Project the skeleton points and put circles on them. `circles_on` gives each
-circle its own center held by a Coincident constraint. A circle drawn with the
-projected point as its center stops following the skeleton.
+Project the skeleton points. Columns are circles on them: `circles_on` gives
+each circle its own center held by a Coincident constraint (a circle drawn with
+the projected point as its center stops following the skeleton). Fastener and
+insert holes are Hole features at the same points.
 
 ```python
 pts = project(sk, [point_in(sketch_named("layout"), x, y) for x, y in SCREWS])
-circles_on(sk, pts, 10.0)                  # columns
-circles_on(sk, pts, 5.0, "m3Insert")       # insert holes
+circles_on(sk, pts, 10.0)                                   # columns, extruded with the walls
+hole(B, pts, "m3Insert", "6 mm", "corner M3 inserts")       # flip=True drills the other way
+```
+
+## Walls by Shell, pairs by Mirror
+
+```python
+top = face_by_role("boxTop", box)          # tagged when the block was made
+shell(B, [top], "boxWallT", "box shell")
+mirror(B, [boss], B.yZConstructionPlane, "boss mirror")
 ```
 
 ## A square centered on a rectangle
@@ -94,7 +105,7 @@ with a role. Cut it through and pattern the cut. Take the seed with
 `profiles_smallest`, because a face sketch also carries the face's own edges.
 
 ```python
-face = tag(extreme_face(box, (0, -1, 0)), "boxWall-Y")
+face = tag(extreme_face(box, (0, -1, 0)), "boxWall-Y")   # later scripts: face_by_role("boxWall-Y", box)
 y = face.pointOnFace.y * 10
 sk = new_sketch(B, face, "vent slot -Y")
 rect(sk, (66.75, y, 23), (69.25, y, 45), size={"x": "ventW", "z": "22 mm"})
@@ -111,17 +122,18 @@ Coincident constraints set its length. Pick rib profiles by containment, since
 crossing ribs also enclose cells.
 
 ```python
-pl, pr = line_at(pocket, x=POCKET[0]), line_at(pocket, x=POCKET[2])
+pl, pb = line_at(pocket, x=POCKET[0]), line_at(pocket, y=POCKET[1])
 r = rect(sk, (POCKET[0], 19), (CUT[0], 21), dims=("y",), size={"y": "ribT"}, locate=False)
 on(sk, r["ll"], pl)
 on(sk, r["lr"], cut_left)
-sk.sketchDimensions.addDistanceDimension(sk.originPoint, r["ll"], DO.VerticalDimensionOrientation, to_sk(sk, 10, 20))
+sk.sketchDimensions.addDistanceDimension(pb.startSketchPoint, r["ll"], DO.VerticalDimensionOrientation, to_sk(sk, 10, 20))
 ```
 
 ## Finish
 
-One fillet and one chamfer per part, as the last features, with edges taken
-from faces found by role or by direction.
+Cosmetic fillets and chamfers after the cuts, larger radii first, grouped by
+size, with edges taken from faces found by role or by direction. Corner rounds
+the walls must follow go before the Shell.
 
 ```python
 fillet(T, [(vertical_corner_edges(tray), "cornerR"), (loop_edges(extreme_face(tray, (0, 0, -1)), True), "1 mm")],
@@ -133,12 +145,16 @@ chamfer(T, [(loop_edges(extreme_face(tray, (0, 0, 1)), True), "edgeCh")], "tray 
 ## Flex test, units, tidy
 
 ```python
-flex_test(DOC, [("panelW", "240 mm"), ("wallT", "3 mm")], printed=("Tray", "Box"), refs=("Reference (not printed)",))
+flex_test(DOC, [("panelW", "240 mm"), ("wallT", "3 mm"), ("vesaPitch", "75 mm", None)], printed=("Tray", "Box"))
 mm_units(des, check=("Tray", "Box"))      # after a design that started in inches
 hide_sketches_and_fit(des)                # before screenshots
 drop_last_group(DOC, "Box: vents")        # undo a group built out of order
 ```
 
-`flex_test` never saves. It raises when a nudge leaves anything unhealthy,
-under-constrained, stale or interfering, or when the design does not return to
-its own volumes.
+`flex_test` never saves. Each nudge runs up, then the same step down (a third
+value sets the down value; `None` skips it when the mirrored value is not a
+real size), then all together. It raises when a nudge leaves anything
+unhealthy, under-constrained, stale, interfering or split into extra bodies,
+when a nudge changes nothing, or when the design does not return to its own
+volumes. Reference bodies join the interference check only with
+`with_refs=True`: a nudged measured size meets a fixed scan by construction.

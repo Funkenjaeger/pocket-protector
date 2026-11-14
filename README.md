@@ -1,13 +1,14 @@
 # pocket-protector
 
-An agent skill that makes an AI agent model solids in Autodesk Fusion, through Fusion's built-in
-MCP server, the way an experienced engineer would. It has the agent build parametric models a
-person can keep editing: a skeleton of shared inputs, fully constrained sketches, Fusion features
-(shell, pattern, offset) instead of piles of sketch-and-extrude, a modeling plan the user approves
-first, and build scripts that check their own work and roll back when a check fails.
+An agent skill that steers an AI agent toward published parametric-modeling practice when it
+builds solids in Autodesk Fusion through Fusion's built-in MCP server. It has the agent build
+models a person can keep editing: a skeleton of shared inputs, fully constrained sketches, Fusion
+features (shell, pattern, mirror, hole, offset) instead of piles of sketch-and-extrude, a modeling
+plan the user approves first, and build scripts that check their own work and stop when a check
+fails.
 
-The rules are an attempt to follow Autodesk's guidance on sketching and design intent and
-long-standing community practice.
+It is early: the rules come from one enclosure project, checked against the sources below. Where
+the sources disagree, the rule says which way it leans.
 
 ## What is in it
 
@@ -39,10 +40,26 @@ and why the forward should be closed after use.
 3. After new work, a flex test nudges the driving parameters, checks the model rebuilds, and
    restores them.
 
+## Where the rules come from
+
+| Rule (SKILL.md) | Sources |
+|---|---|
+| 1 skeleton of shared inputs | [PTC Creo: skeleton models in top-down design](https://support.ptc.com/help/creo/creo_pma/r9.0/usascii/assembly/asm/About_Skeleton_Models_in_Top-Down_Design.html); [Onshape: flexible parametric models](https://www.onshape.com/en/blog/build-flexible-parametric-cad-models-adapt-change) |
+| 2 sketches follow purpose | [ACE Makerspace: parametric modeling tips](https://www.acemakerspace.org/?p=64146) and Onshape (above) lean opposite ways: simple sketch per feature against one sketch driving several |
+| 3 relationships, then dimensions | [Siemens: 10 golden rules of solid modeling](https://blogs.sw.siemens.com/solidedge/the-10-golden-rules-of-solid-modeling/); ACE Makerspace (above) |
+| 4 features over sketch geometry | [Fusion: pattern compute options](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-REF-PATTERN.htm); [Fusion API: HoleFeatureInput](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_HoleFeatureInput.htm) |
+| 5 stable references, faces by role | Siemens (above); [Fusion API: attributes](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/Attributes_UM.htm) |
+| 6 few parameters | Onshape (above) |
+| 8 finish late, larger radii first | Siemens (above); [Javelin: feature ordering](https://www.javelin-tech.com/blog/2026/06/how-feature-ordering-in-solidworks-affects-your-design/) |
+| flex test | Onshape and ACE Makerspace (above) |
+
+Rules 7 and 9, the plan step and the one-group-per-script step are this project's own practice,
+with no source read yet.
+
 ## Contributing
 
-Contributions are welcome: issues and pull requests with better rules, Fusion API pitfalls,
-helpers, or recipes.
+Contributions are welcome: issues and pull requests with better rules, sources, Fusion API
+pitfalls, helpers, or recipes.
 
 ## License
 
