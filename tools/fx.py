@@ -29,7 +29,7 @@ def post(body, sid=None, timeout=600):
 def call(tool, args):
     _, sid = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                              "clientInfo": {"name": "fusion-modeling", "version": "0"}}})
+                              "clientInfo": {"name": "pocket-protector", "version": "0"}}})
     post({"jsonrpc": "2.0", "method": "notifications/initialized"}, sid)
     d, _ = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                  "params": {"name": tool, "arguments": args}}, sid)

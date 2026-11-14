@@ -48,7 +48,7 @@ def build():
         # shared by two parts: the four deck-to-box M3 screw points (box columns, tray holes)
         offset(sk, [box["lines"].item(i) for i in range(4)], (116, 57), 6.0, construction=True, name="screwInset")
         gate(des, doc.name, first, 1)
-        doc.saveAs(DOC, app.data.activeProject.rootFolder, "skeleton-first enclosure (fusion-modeling example)", "")
+        doc.saveAs(DOC, app.data.activeProject.rootFolder, "skeleton-first enclosure (pocket-protector example)", "")
         log("saved %s in %s" % (DOC, app.data.activeProject.name))
     except Exception:
         doc.close(False)

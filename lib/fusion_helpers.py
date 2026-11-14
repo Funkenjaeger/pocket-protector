@@ -382,7 +382,7 @@ def extreme_face(body, normal):
 
 
 def tag(face, role):
-    face.attributes.add("claude", "role", role)
+    face.attributes.add("pocketprotector", "role", role)
     return face
 
 

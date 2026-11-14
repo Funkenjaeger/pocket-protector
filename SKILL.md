@@ -1,9 +1,9 @@
 ---
-name: fusion-modeling
-description: How Claude models solids in Fusion 360 through the Fusion MCP — the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
+name: pocket-protector
+description: Makes the agent model solids in Fusion 360, through Fusion's MCP server, the way an experienced engineer would: the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
 ---
 
-# Fusion modeling
+# pocket-protector
 
 The model carries the design intent; a script is only how it gets typed in. A
 design is right when the user can change one driving value in Fusion's timeline
@@ -74,7 +74,7 @@ user's live Fusion, on their screen.
 5. **Stable references.** Sketch on origin planes or on planar faces found by
    role. An extrude reaches its start and end with start offsets and Extent To
    Object, not with a plane made to host it. Faces later features need get a
-   role attribute when made (`face.attributes.add("claude", "role", "deckTop")`)
+   role attribute when made (`face.attributes.add("pocketprotector", "role", "deckTop")`)
    and are found by it. Faces beat edges, edges beat vertices.
 6. **Few parameters.** User parameters are for values the user is likely to tune:
    fit clearances, the measured size of the held thing, fastener sizes,
