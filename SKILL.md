@@ -1,0 +1,173 @@
+---
+name: fusion-modeling
+description: How Claude models solids in Fusion 360 through the Fusion MCP — the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
+---
+
+# Fusion modeling: skeleton first, constrained, gated
+
+The model carries the design intent; a script is only how it gets typed in. A
+design is right when the user can change one driving value in Fusion's timeline
+and everything that should follow it does, with no script rerun. The rules came
+from researched practice (Autodesk's sketching and intent-driven design guides,
+the Fusion forums' robust-design thread) and one reviewed build, the example in
+`examples/elspi-enclosure/`.
+
+## Reaching Fusion
+
+Fusion's built-in MCP server listens on `http://127.0.0.1:27182/mcp` while Fusion
+runs (Streamable HTTP; tools `fusion_mcp_execute`, which runs a Python script
+defining `run(_context)` and returns what it prints, `fusion_mcp_read` for
+screenshots, and `fusion_mcp_update` for undo/redo). `tools/fx.py` is a client:
+`fx.py run SCRIPT.py`, `fx.py shot iso-top-right out.png`. On the machine running
+Fusion, connect directly. From another machine, forward the port over ssh to
+127.0.0.1 only, and close the forward when done: while it is open, anyone on the
+forwarding machine can run Python as the Fusion user. Scripts run inside the
+user's live Fusion, on their screen.
+
+## Steps
+
+1. **Plan.** For a new design or a large revision, write the modeling plan
+   (template below) and get the user's approval before the first build script.
+   A small edit (a value, one feature) goes straight to step 3. Done when the
+   user has approved the plan, or the change is small.
+2. **Skeleton.** Build the parameters and the skeleton sketches first, as their
+   own timeline group. Done when every skeleton sketch is fully constrained and
+   changing a driving parameter moves it as intended.
+3. **One group per script.** Each `fusion_mcp_execute` builds or edits exactly
+   one planned timeline group, names everything it makes, puts it in its
+   timeline group, and ends with `gate()`. Build scripts start with
+   `lib/fusion_helpers.py` prepended (`rect`, `point`, `circles_on`, `project`,
+   `extrude`, `pattern`, `fillet`, `gate`, `group`, ...); the worked example in
+   `examples/elspi-enclosure/` shows the pattern (`run.sh` prepends it).
+   Done when the gate passes and the script printed its report.
+4. **Flex test** after new work and major revisions (not every save): nudge two
+   or three driving parameters, recompute, check health, restore. Done when the
+   model rebuilt healthy at the nudged values and is back at its own.
+5. **Save and show.** Save with a version comment naming the group; a
+   screenshot goes with any change to the outside shape.
+
+## Rules
+
+1. **The skeleton holds shared inputs only.** One sketch on an origin plane in
+   the root component, holding what more than one part depends on and nothing
+   derivable: measured outlines, placement decisions, standards, and geometry
+   two parts must share (the screw points the box columns and the tray holes
+   both use). An offset, clearance, wall or inset is derived: it is made where
+   it is used, as an Offset or a feature value. Geometry only one part uses
+   lives in that part's sketch.
+2. **One sketch per plane and purpose.** Features of one part on one plane share
+   one sketch, picking their profiles from it. A second sketch on the same
+   plane needs a reason: a different moment in the design's evolution, or new
+   geometry that would split a profile an earlier feature already uses (a pocket
+   outline crossed by deck slots). Timeline groups organize features; they never
+   set the sketch count.
+3. **Fully constrained by relationships, then dimensions.** Every sketch ends
+   with every curve and point fully constrained. Relationships carry the intent
+   and replace dimensions wherever the intent is a relationship: center with a
+   midpoint or symmetry constraint, end a rib on a wall line with a coincident,
+   derive an inner outline with an Offset, repeat a size with Equal. Dimensions
+   are left for the real inputs and are written as parameter expressions. A
+   dimension Fusion refuses is over-constraint: remove the conflicting
+   relationship, never skip the dimension.
+4. **Features over sketch geometry.** Shell for walls, Rectangular or Circular
+   Pattern for repeats (one seed, count and pitch as parameters), Mirror for
+   symmetric pairs, Hole for fastener holes and inserts, Split Body or Combine to
+   make separate printed parts.
+5. **Stable references.** Sketch on origin planes or on planar faces found by
+   role. An extrude reaches its start and end with start offsets and Extent To
+   Object, not with a plane made to host it. Faces later features need get a
+   role attribute when made (`face.attributes.add("claude", "role", "deckTop")`)
+   and are found by it. Faces beat edges, edges beat vertices.
+6. **Few parameters.** User parameters are for values the user is likely to tune:
+   fit clearances, the measured size of the held thing, fastener sizes,
+   print-tuning values, counts and pitches of patterns. Everything else is a
+   dimension in a sketch or a feature, editable in the timeline. No geometry
+   constant lives only in Python.
+7. **Components, top-down.** Each printed part is a component; reference
+   geometry (an envelope, the scan mesh) sits in its own component. Parts refer
+   to the skeleton, never to another part's features.
+8. **Finish last.** Fillets and chamfers close each part's timeline, after
+   every cut, as one fillet and one chamfer feature with several edge sets.
+   Their edges are chosen from faces found by role.
+9. **One design, edited in place.** Build one design and change it by changing
+   values. Never a fresh document per rebuild. Deleting and rebuilding a
+   feature, or appending a feature that patches an earlier one, needs a reason
+   in the change report.
+
+## Modeling plan template
+
+```
+Design: <file name>, project <Fusion project>
+Parts: <component> — prints <orientation>; located from <skeleton items>
+Parameters: <name> = <value> — <why it is likely to be tuned>
+Skeleton: <sketch> on <plane>: <what it holds, how it is constrained>
+Timeline groups (budget):
+  <group> — <features, in order> (<n> items)
+Checks: <interference pairs>, <flex parameters and nudges>
+```
+
+## Gates: `gate()` raises, so a failed script leaves nothing behind
+
+- The active document's name matches the design (the user may have other designs open).
+- Every sketch the script made or edited is fully constrained, with no curve
+  left behind its points (`stale_curves`).
+- The report lists each part's sketches by plane with their dimension counts; a
+  second sketch on one plane of one part carries its reason in the script.
+- Every timeline item is healthy after `computeAll()` (skip `isGroup` items:
+  a group reports no health of its own).
+- No interference between printed parts and the reference bodies
+  (`areCoincidentFacesIncluded = False`).
+- The script added no more timeline items than its group's budget.
+
+The report each script prints: group name, items added against budget, each
+sketch and its constraint state, parameters introduced, gate results, and the
+flex test result when one ran.
+
+## API gotchas
+
+- `ValueInput.createByReal` (cm) or `createByString` (expression); there is no
+  `createByValue`. The API works in cm.
+- Points from `modelToSketchSpace` on an offset plane carry a nonzero sketch z:
+  flatten to z = 0, or the profile lands on the base plane.
+- A planar face's `geometry.normal` is not its outward normal: use
+  `face.evaluator.getNormalAtPoint(face.pointOnFace)`.
+- `addTwoPointRectangle` adds no horizontal or vertical constraints; `rect()`
+  adds them.
+- A circle created with a projected point as its own center follows the point
+  on screen but never rebuilds its geometry or profiles, so its features stop
+  following the skeleton. Give it its own center and a Coincident constraint
+  (`circles_on` does); `gate()` flags the stale case (`stale_curves`).
+- A sketch on a face projects the face's edges into itself: take the new
+  profile with `profiles_smallest`, never `profiles_all`.
+- Pick profiles in a busy XY sketch by the smallest bounding box holding a point
+  (`profile_at`): ranking by area picks a wall ring over the pocket inside it.
+- `sketch.offset(curves, dirPoint, dist)` adds the offset constraint and its
+  dimension (`offset()` sets the expression); a construction diagonal with a
+  MidPoint constraint centers a rectangle without position dimensions
+  (`rect(center=...)`).
+- Crossing ribs enclose empty cells that are profiles too: pick rib profiles by
+  containment in a rib rectangle, never as "everything else".
+- A face sketch's `referencePlane` throws unless the timeline is rolled back;
+  read its frame (`xDirection`, `yDirection`, `origin`) instead.
+- Rectangular Pattern of a cut through a wall fails with Identical compute; use
+  Adjust (the helper's default).
+- A new design may default to inches, which turns every numeric dimension into
+  "5.039 in": set `fusionUnitsManager.distanceDisplayUnits` to mm right after
+  `documents.add`.
+- Measured reference geometry (envelope boxes, a scan) goes in one base feature:
+  `TemporaryBRepManager` bodies plus `meshBodies.add(stl, mm, baseFeature)`,
+  one timeline item. Fusion adds alignment constraints between plain circles
+  that share an X or Y position; locate repeats from projected points instead.
+- A collapsed timeline group counts as one item in `timeline.count`; group each
+  script's items from its starting count to the end before the next script.
+- Each feature's timeline name differs from its feature name (Fusion appends
+  " (1)" and the like): find features by `features.itemByName`, timeline items
+  by scanning `timeline` names.
+- `TimelineObject.canReorder(index)` and `reorder(index)` take an index.
+  `timeline.timelineGroups.add(first, last)` takes indices too.
+- Each `fusion_mcp_execute` is one undo step and all-or-nothing. One Ctrl+Z in
+  the user's window removes a whole script's edit while the saved cloud version
+  keeps it: when "I don't see X" comes up, compare the open timeline with
+  `dataFile.versions` before rebuilding anything.
+- No `__file__`, and `ui.messageBox` blocks: print, and let exceptions
+  propagate.
