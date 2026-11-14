@@ -33,10 +33,10 @@ user's live Fusion, on their screen.
    changing a driving parameter moves it as intended.
 3. **One group per script.** Each `fusion_mcp_execute` builds or edits exactly
    one planned timeline group, names everything it makes, puts it in its
-   timeline group, and ends with `gate()`. Build scripts start with
-   `lib/fusion_helpers.py` prepended (`rect`, `point`, `circles_on`, `project`,
-   `extrude`, `pattern`, `fillet`, `gate`, `group`, ...); the worked example in
-   `examples/elspi-enclosure/` shows the pattern (`run.sh` prepends it).
+   timeline group, and ends with `gate()`. Run it with `tools/fx.py build
+   SCRIPT.py`, which prepends `lib/fusion_helpers.py` (`rect`, `point`,
+   `circles_on`, `project`, `extrude`, `pattern`, `fillet`, `gate`, `group`,
+   ...); `--pre FILE` adds shared lookups and `--group NAME` sets `GROUP`.
    Done when the gate passes and the script printed its report.
 4. **Flex test** after new work and major revisions (not every save): nudge two
    or three driving parameters, recompute, check health, restore. Done when the

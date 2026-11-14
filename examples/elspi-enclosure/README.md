@@ -12,18 +12,19 @@ width, screw inset).
 
 Fusion must be open with its MCP server reachable at `127.0.0.1:27182` (see SKILL.md, "Reaching
 Fusion"). Set `MESH` in `g1_reference.py` and `OUT` in `finalize.py` to paths on the machine
-running Fusion, then run in order:
+running Fusion, then run in order from this folder:
 
 ```
-./run.sh g0_skeleton.py           # new design, parameters, the layout sketch
-./run.sh g1_reference.py          # measured envelope bodies + the scan mesh, one base feature
-./run.sh tray.py body             # then: deck, intake, finish
-./run.sh box.py shell             # then: vesa, window, vents, finish
-./run.sh flex.py                  # nudge, rebuild, check, restore; never saves
-./run.sh finalize.py              # mm units check, save, export 3MFs
+fx() { python3 ../../tools/fx.py build "$@"; }
+fx g0_skeleton.py                            # new design, parameters, the layout sketch
+fx g1_reference.py                           # measured envelope bodies + the scan mesh, one base feature
+fx tray.py --pre common.py --group body      # then: deck, intake, finish
+fx box.py --pre common.py --group shell      # then: vesa, window, vents, finish
+fx flex.py                                   # nudge, rebuild, check, restore; never saves
+fx finalize.py                               # mm units check, save, export 3MFs
 ```
 
-Each run is one Fusion undo step: it passes its gate, or raises and leaves nothing behind. `drop_group.py "<group name>"` removes the last timeline group (to redo it);
+Each run is one Fusion undo step: it passes its gate, or raises and leaves nothing behind. `fx drop_group.py --group "<group name>"` removes the last timeline group (to redo it);
 `tidy_view.py` hides sketches and fits the view for screenshots.
 
 ## Files

@@ -15,7 +15,7 @@ long-standing community practice. The worked example is one build that follows t
 |---|---|
 | `SKILL.md` | the skill: steps, rules, the modeling-plan template, the checks, and Fusion API pitfalls |
 | `lib/fusion_helpers.py` | helpers prepended to every build script: constrained rectangles, offsets, circles, profile picking, extrudes, patterns, fillets, and `gate()` |
-| `tools/fx.py` | a small client for Fusion's MCP server: run a script, take a screenshot |
+| `tools/fx.py` | a small client for Fusion's MCP server: run a script or a build script with the helpers prepended, take a screenshot |
 | `examples/elspi-enclosure/` | a complete two-part enclosure build that follows the skill, with its own README |
 
 ## Install
