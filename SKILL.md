@@ -3,14 +3,12 @@ name: fusion-modeling
 description: How Claude models solids in Fusion 360 through the Fusion MCP — the skeleton-first rules, the modeling plan the user approves, the gates every build script passes, and the API gotchas. Load before writing a modeling plan, any Fusion build or edit script, or any change to a Fusion design.
 ---
 
-# Fusion modeling: skeleton first, constrained, gated
+# Fusion modeling
 
 The model carries the design intent; a script is only how it gets typed in. A
 design is right when the user can change one driving value in Fusion's timeline
-and everything that should follow it does, with no script rerun. The rules came
-from researched practice (Autodesk's sketching and intent-driven design guides,
-the Fusion forums' robust-design thread) and one reviewed build, the example in
-`examples/elspi-enclosure/`.
+and everything that should follow it does, with no script rerun. The worked
+example is `examples/elspi-enclosure/`.
 
 ## Reaching Fusion
 
@@ -106,13 +104,12 @@ Timeline groups (budget):
 Checks: <interference pairs>, <flex parameters and nudges>
 ```
 
-## Gates: `gate()` raises, so a failed script leaves nothing behind
+## What `gate()` checks
 
 - The active document's name matches the design (the user may have other designs open).
 - Every sketch the script made or edited is fully constrained, with no curve
   left behind its points (`stale_curves`).
-- The report lists each part's sketches by plane with their dimension counts; a
-  second sketch on one plane of one part carries its reason in the script.
+- A second sketch on one plane of one part carries its reason in the script.
 - Every timeline item is healthy after `computeAll()` (skip `isGroup` items:
   a group reports no health of its own).
 - No interference between printed parts and the reference bodies
@@ -156,8 +153,9 @@ flex test result when one ran.
   `documents.add`.
 - Measured reference geometry (envelope boxes, a scan) goes in one base feature:
   `TemporaryBRepManager` bodies plus `meshBodies.add(stl, mm, baseFeature)`,
-  one timeline item. Fusion adds alignment constraints between plain circles
-  that share an X or Y position; locate repeats from projected points instead.
+  one timeline item.
+- Fusion adds alignment constraints between plain circles that share an X or Y
+  position; locate repeats from projected points instead.
 - A collapsed timeline group counts as one item in `timeline.count`; group each
   script's items from its starting count to the end before the next script.
 - Each feature's timeline name differs from its feature name (Fusion appends

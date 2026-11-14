@@ -6,9 +6,8 @@ fully constrained sketches, Fusion features (shell, pattern, offset) instead of 
 sketch-and-extrude, a modeling plan the user approves first, and build scripts that check their
 own work and roll back when a check fails.
 
-The rules aim to capture general best practice for parametric solid modeling (Autodesk's own
-guidance on sketching and design intent, and long-standing community advice on robust models),
-not the habits of one shop or one project. The worked example is one build that follows them.
+The rules are an attempt to follow Autodesk's guidance on sketching and design intent and
+long-standing community practice. The worked example is one build that follows them.
 
 ## What is in it
 
@@ -37,6 +36,11 @@ and why the forward should be closed after use.
    reference bodies, within the group's item budget. A failed gate rolls the whole script back.
 3. After new work, a flex test nudges the driving parameters, checks the model rebuilds, and
    restores them.
+
+## Contributing
+
+Contributions are welcome: issues and pull requests with better rules, Fusion API pitfalls,
+helpers, or worked examples.
 
 ## License
 

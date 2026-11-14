@@ -1,4 +1,4 @@
-# Worked example: a two-part enclosure for a 10" touchscreen with a Raspberry Pi
+# A two-part enclosure for a 10" touchscreen with a Raspberry Pi
 
 The reference build for this skill: a back tray for a 236 × 144 mm LCD panel and a box over the
 Pi 5 + HAT stack, with VESA 100 inserts, speaker grills, vents, ribs and heat-set inserts. All
@@ -23,8 +23,7 @@ running Fusion, then run in order:
 ./run.sh finalize.py              # mm units check, save, export 3MFs
 ```
 
-Each run is one Fusion undo step and either passes its gate and saves, or raises and leaves
-nothing behind. `drop_group.py "<group name>"` removes the last timeline group (to redo it);
+Each run is one Fusion undo step: it passes its gate, or raises and leaves nothing behind. `drop_group.py "<group name>"` removes the last timeline group (to redo it);
 `tidy_view.py` hides sketches and fits the view for screenshots.
 
 ## Files
@@ -39,11 +38,3 @@ nothing behind. `drop_group.py "<group name>"` removes the last timeline group (
 | `flex.py` | the flex test and a timeline summary |
 | `finalize.py` | unit cleanup, save, 3MF export |
 
-## What this build taught (now in SKILL.md)
-
-- The first skeleton had eight rectangles and 46 dimensions; five were derived offsets. Derived
-  geometry belongs where it is used.
-- The tray first had five sketches on one plane, one per script. Sketch count follows plane and
-  purpose, not script structure.
-- Circles centered directly on projected points never rebuilt; crossing ribs enclose cells that
-  are profiles too; face sketches project the face's edges. Each is handled in `lib/`.
