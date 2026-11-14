@@ -33,3 +33,7 @@ and why the forward should be closed after use.
    reference bodies, within the group's item budget. A failed gate rolls the whole script back.
 3. After new work, a flex test nudges the driving parameters, checks the model rebuilds, and
    restores them.
+
+## License
+
+MIT No Attribution (MIT-0): copy the helpers into your own scripts freely, no notice required. See `LICENSE`.
