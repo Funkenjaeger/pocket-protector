@@ -6,6 +6,10 @@ fully constrained sketches, Fusion features (shell, pattern, offset) instead of 
 sketch-and-extrude, a modeling plan the user approves first, and build scripts that check their
 own work and roll back when a check fails.
 
+The rules aim to capture general best practice for parametric solid modeling (Autodesk's own
+guidance on sketching and design intent, and long-standing community advice on robust models),
+not the habits of one shop or one project. The worked example is one build that follows them.
+
 ## What is in it
 
 | Path | What it is |
