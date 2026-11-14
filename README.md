@@ -7,7 +7,7 @@ person can keep editing: a skeleton of shared inputs, fully constrained sketches
 first, and build scripts that check their own work and roll back when a check fails.
 
 The rules are an attempt to follow Autodesk's guidance on sketching and design intent and
-long-standing community practice. The worked example is one build that follows them.
+long-standing community practice.
 
 ## What is in it
 
@@ -16,7 +16,7 @@ long-standing community practice. The worked example is one build that follows t
 | `SKILL.md` | the skill: steps, rules, the modeling-plan template, the checks, and Fusion API pitfalls |
 | `lib/fusion_helpers.py` | helpers prepended to every build script: constrained rectangles, offsets, circles, profile picking, extrudes, patterns, fillets, and `gate()` |
 | `tools/fx.py` | a small client for Fusion's MCP server: run a script or a build script with the helpers prepended, take a screenshot |
-| `examples/elspi-enclosure/` | a complete two-part enclosure build that follows the skill, with its own README |
+| `references/recipes.md` | short code patterns: a group script, the skeleton, part outlines, holes on shared points, patterned slots, ribs, finish, the flex test |
 
 ## Install
 
@@ -42,7 +42,7 @@ and why the forward should be closed after use.
 ## Contributing
 
 Contributions are welcome: issues and pull requests with better rules, Fusion API pitfalls,
-helpers, or worked examples.
+helpers, or recipes.
 
 ## License
 

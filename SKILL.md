@@ -7,8 +7,9 @@ description: Makes the agent model solids in Fusion 360, through Fusion's MCP se
 
 The model carries the design intent; a script is only how it gets typed in. A
 design is right when the user can change one driving value in Fusion's timeline
-and everything that should follow it does, with no script rerun. The worked
-example is `examples/elspi-enclosure/`.
+and everything that should follow it does, with no script rerun. Code
+patterns for the usual sketches and for the group, flex and finish scripts are
+in `references/recipes.md`.
 
 ## Reaching Fusion
 
@@ -33,14 +34,14 @@ user's live Fusion, on their screen.
    changing a driving parameter moves it as intended.
 3. **One group per script.** Each `fusion_mcp_execute` builds or edits exactly
    one planned timeline group, names everything it makes, puts it in its
-   timeline group, and ends with `gate()`. Run it with `tools/fx.py build
-   SCRIPT.py`, which prepends `lib/fusion_helpers.py` (`rect`, `point`,
-   `circles_on`, `project`, `extrude`, `pattern`, `fillet`, `gate`, `group`,
-   ...); `--pre FILE` adds shared lookups and `--group NAME` sets `GROUP`.
+   timeline group, and passes `gate()`: `build_group()` does all three. Run it
+   with `tools/fx.py build SCRIPT.py`, which prepends `lib/fusion_helpers.py`;
+   `--pre FILE` adds shared lookups and `--group NAME` sets `GROUP`.
    Done when the gate passes and the script printed its report.
 4. **Flex test** after new work and major revisions (not every save): nudge two
-   or three driving parameters, recompute, check health, restore. Done when the
-   model rebuilt healthy at the nudged values and is back at its own.
+   or three driving parameters, recompute, check health, restore
+   (`flex_test()`). Done when the model rebuilt healthy at the nudged values
+   and is back at its own.
 5. **Save and show.** Save with a version comment naming the group; a
    screenshot goes with any change to the outside shape.
 
@@ -75,7 +76,9 @@ user's live Fusion, on their screen.
    role. An extrude reaches its start and end with start offsets and Extent To
    Object, not with a plane made to host it. Faces later features need get a
    role attribute when made (`face.attributes.add("pocketprotector", "role", "deckTop")`)
-   and are found by it. Faces beat edges, edges beat vertices.
+   and are found by it. Faces beat edges, edges beat vertices. Locate a
+   feature from the geometry it serves (a relief from its wall's line), never
+   from the origin, or it stays put when that geometry moves.
 6. **Few parameters.** User parameters are for values the user is likely to tune:
    fit clearances, the measured size of the held thing, fastener sizes,
    print-tuning values, counts and pitches of patterns. Everything else is a

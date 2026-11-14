@@ -517,6 +517,182 @@ def gate(des, doc_name, first, budget, printed=(), refs=(), allow=()):
         raise RuntimeError("GATE FAILED:\n  " + "\n  ".join(errs) + "\n" + "\n".join(LOG))
 
 
+# ---- lookups: find what an earlier script made, by its model position (mm) ----
+TOL = 1e-4                # cm
+
+
+def near(p, x, y):
+    return abs(p.x - cm(x)) < TOL and abs(p.y - cm(y)) < TOL
+
+
+def sketch_named(name, comp=None):
+    """A sketch by name in `comp` (default: the root component), e.g. the skeleton."""
+    comp = comp or adsk.fusion.Design.cast(app.activeProduct).rootComponent
+    sk = comp.sketches.itemByName(name)
+    if sk is None:
+        raise RuntimeError("no sketch %r in %s" % (name, comp.name))
+    return sk
+
+
+def rect_lines_in(sketch, x0, y0, x1, y1):
+    """The four horizontal/vertical lines of `sketch` forming the rectangle (x0,y0)-(x1,y1)."""
+    cs = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    out = []
+    for ln in sketch.sketchCurves.sketchLines:
+        a, b = ln.startSketchPoint.geometry, ln.endSketchPoint.geometry
+        square = abs(a.x - b.x) < TOL or abs(a.y - b.y) < TOL
+        if square and any(near(a, *c) for c in cs) and any(near(b, *c) for c in cs):
+            out.append(ln)
+    if len(out) != 4:
+        raise RuntimeError("%s: rectangle (%g,%g)-(%g,%g): found %d lines" % (sketch.name, x0, y0, x1, y1, len(out)))
+    return out
+
+
+def point_in(sketch, x, y):
+    """The sketch point of `sketch` at model (x, y)."""
+    for p in sketch.sketchPoints:
+        if near(p.geometry, x, y):
+            return p
+    raise RuntimeError("%s: no point at (%g, %g)" % (sketch.name, x, y))
+
+
+def line_at(lines, x=None, y=None):
+    """The vertical line at model x, or the horizontal line at model y, among sketch lines."""
+    for ln in lines:
+        a, b = ln.startSketchPoint.geometry, ln.endSketchPoint.geometry
+        if x is not None and abs(a.x - cm(x)) < TOL and abs(b.x - cm(x)) < TOL:
+            return ln
+        if y is not None and abs(a.y - cm(y)) < TOL and abs(b.y - cm(y)) < TOL:
+            return ln
+    raise RuntimeError("no line at x=%s y=%s" % (x, y))
+
+
+def construct(entities, flag=True):
+    for e in entities:
+        e.isConstruction = flag
+    return entities
+
+
+def bodies_of(des, comp_names):
+    """Every body of the named components; a component not built yet is skipped."""
+    out = []
+    for n in comp_names:
+        c = des.allComponents.itemByName(n)
+        if c:
+            out += list(c.bRepBodies)
+    return out
+
+
+# ---- whole-script harnesses ----
+def build_group(doc, title, fn, printed=(), refs=(), allow=()):
+    """The body of a group script: rerunning the last group replaces it; fn(des) builds the
+    group's features and returns its item budget; then gate(), group, save. printed and refs
+    are component names (printed parts; reference bodies such as envelopes and the scan)."""
+    des = open_design(doc)
+    tl = des.timeline
+    last = tl.item(tl.count - 1)
+    if last.isGroup and last.name == title:
+        last.deleteMe(True)
+        log("redo: deleted the previous %r group" % title)
+    first = des.timeline.count
+    budget = fn(des)
+    pb = bodies_of(des, printed)
+    gate(des, doc, first, budget, printed=pb, refs=bodies_of(des, refs), allow=allow)
+    group(des, first, title)
+    for b in pb:
+        log("%s volume %.3f cm3" % (b.name, b.volume))
+    app.activeDocument.save(title)
+    log("saved: %s" % title)
+
+
+def drop_last_group(doc, title):
+    """Delete the last timeline group if it is `title` (to redo a group built out of order)."""
+    des = open_design(doc)
+    tl = des.timeline
+    last = tl.item(tl.count - 1)
+    if not (last.isGroup and last.name == title):
+        raise RuntimeError("last item is %r, not %r" % (last.name, title))
+    last.deleteMe(True)
+    app.activeDocument.save("removed group: " + title)
+    log("deleted", title)
+
+
+def _all_sketches(des):
+    return [s for c in des.allComponents for s in c.sketches]
+
+
+def flex_test(doc, nudges, printed=(), refs=()):
+    """Set each (parameter, expression) in turn, recompute, check health, constraints, stale
+    curves and interference, and restore it. Never saves. Raises when any nudge fails or the
+    design does not come back to its own volumes."""
+    des = open_design(doc)
+
+    def state():
+        under = ["%s %d" % (s.name, len(under_constrained(s))) for s in _all_sketches(des) if under_constrained(s)]
+        under += ["%s: stale curves" % s.name for s in _all_sketches(des) if stale_curves(s)]
+        pb = bodies_of(des, printed)
+        return dict(bad=unhealthy(des), under=under, hits=interference(des, pb, bodies_of(des, refs)) if pb else [],
+                    vol={b.name: b.volume for b in pb})
+
+    base = state()
+    log("as built: %s; unhealthy %s; under %s; hits %s" % (
+        base["vol"], base["bad"] or "none", base["under"] or "none", base["hits"] or "none"))
+    fails = []
+    for name, val in nudges:
+        p = des.allParameters.itemByName(name)
+        if p is None:
+            raise RuntimeError("no parameter %r" % name)
+        old = p.expression
+        p.expression = val
+        des.computeAll()
+        s = state()
+        ok = not (s["bad"] or s["under"] or s["hits"])
+        log("%-10s %s -> %-8s %s  %s%s" % (name, old, val, "PASS" if ok else "FAIL", s["vol"],
+                                           "" if ok else " | %s %s %s" % (s["bad"], s["under"], s["hits"])))
+        if not ok:
+            fails.append(name)
+        p.expression = old
+        des.computeAll()
+    end = state()
+    back = all(abs(end["vol"].get(k, 0) - v) < 1e-6 for k, v in base["vol"].items())
+    log("restored: %s (matches as built: %s)" % (end["vol"], back))
+    if fails or not back:
+        raise RuntimeError("flex test FAILED: %s%s\n%s" % (fails, "" if back else "; not restored", "\n".join(LOG)))
+    log("flex test: PASS")
+
+
+def mm_units(des, check=()):
+    """mm display units, and every plain-inch parameter expression rewritten in mm; raises if a
+    body in `check` (component names) changes volume."""
+    import re
+    num_in = re.compile(r"^\s*(-?[0-9.]+(?:e-?[0-9]+)?)\s*in\s*$")
+    before = {b.name: b.volume for b in bodies_of(des, check)}
+    des.fusionUnitsManager.distanceDisplayUnits = adsk.fusion.DistanceUnits.MillimeterDistanceUnits
+    n = 0
+    for p in des.allParameters:
+        m = num_in.match(p.expression)
+        if m:
+            p.expression = "%.6g mm" % (float(m.group(1)) * 25.4)
+            n += 1
+    des.computeAll()
+    for b in bodies_of(des, check):
+        if abs(b.volume - before[b.name]) > 1e-6:
+            raise RuntimeError("%s volume moved %.6f -> %.6f" % (b.name, before[b.name], b.volume))
+    log("display units mm; %d plain-inch expressions rewritten" % n)
+
+
+def hide_sketches_and_fit(des):
+    """For screenshots: hide every sketch, iso view, fit."""
+    for s in _all_sketches(des):
+        s.isVisible = False
+    vp = app.activeViewport
+    cam = vp.camera
+    cam.viewOrientation = adsk.core.ViewOrientations.IsoTopRightViewOrientation
+    cam.isFitView = True
+    vp.camera = cam
+    vp.fit()
+
+
 def main(fn):
     """run() body: call fn(), print the log; on any exception print it and re-raise (rolls back)."""
     try:
