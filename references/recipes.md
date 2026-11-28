@@ -186,6 +186,10 @@ drop_last_group(DOC, "Box: vents")        # undo a group built out of order
 value sets the down value; `None` skips it when the mirrored value is not a
 real size), then all together. It raises when a nudge leaves anything
 unhealthy, under-constrained, stale, interfering or split into extra bodies,
-when a nudge changes nothing, or when the design does not return to its own
-volumes. Reference bodies join the interference check only with
+when a nudge changes no printed body, or when the design does not come back.
+Both are judged by a Boolean difference both ways against a copy of each
+printed body taken before the first nudge (over 1e-7 cm3 is a change), so a
+nudge that only translates a hole counts, and volume jitter between recomputes
+does not fail the restore. Each line prints the volumes and the parts that
+changed. Reference bodies join the interference check only with
 `with_refs=True`: a nudged measured size meets a fixed scan by construction.
