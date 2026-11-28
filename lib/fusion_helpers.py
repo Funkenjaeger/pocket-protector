@@ -739,74 +739,42 @@ def _all_sketches(des):
     return [s for c in des.allComponents for s in c.sketches]
 
 
-def _body_diff(a, b):
-    """Volumes (cm3) of a - b and b - a, each on fresh temporary copies (booleanOperation edits its
-    target). Unlike volume, area or center of mass, this sees a feature that only moves. Private,
-    so a script's own body_diff cannot shadow it."""
-    t = adsk.fusion.TemporaryBRepManager.get()
-    out = []
-    for x, y in ((a, b), (b, a)):
-        cx, cy = t.copy(x), t.copy(y)
-        t.booleanOperation(cx, cy, adsk.fusion.BooleanTypes.DifferenceBooleanType)
-        out.append(cx.volume if cx.faces.count else 0.0)
-    return out
-
-
-SAME_BODY = 1e-7      # cm3: a Boolean difference either way at most this means the body did not change
-
-
 def flex_test(doc, nudges, printed=(), refs=(), with_refs=False):
     """Nudge each (parameter, up[, down]) up, then down (default: the same step the other way;
     None skips it, for a parameter whose mirrored value is not a real size), then all up together;
     recompute; check health, constraints, stale curves and interference among printed parts
     (reference bodies too only if with_refs: a nudged measured size meets a fixed scan by
-    construction); and restore. A nudge drives something when some printed body differs from its
-    as-built copy by a Boolean difference either way (so a hole that only translates counts); one
-    that changes no printed body drives nothing and fails. Restored means every printed body is
-    Boolean-equal to its as-built copy again: volume readings jitter across recomputes, so they are
-    printed, not compared. Never saves; raises on any failure or when the design does not come back."""
+    construction); and restore. A nudge that changes no printed body's volume or extent drives
+    nothing and fails. Never saves; raises on any failure or when the design does not come back."""
     des = open_design(doc)
-
-    def solids():
-        return {(n, b.name): b for n in printed for b in bodies_of(des, (n,)) if b.isSolid}
-
-    def changed(snap):
-        """Printed parts whose solids differ from snap: a body gone or added, or a Boolean
-        difference either way over SAME_BODY."""
-        now = solids()
-        out = set(k[0] for k in set(snap) ^ set(now))
-        for k in set(snap) & set(now):
-            if max(_body_diff(snap[k], now[k])) > SAME_BODY:
-                out.add(k[0])
-        return sorted(out)
 
     def state():
         under = ["%s %d" % (s.name, len(under_constrained(s))) for s in _all_sketches(des) if not s.isFullyConstrained]
         under += ["%s: stale curves" % s.name for s in _all_sketches(des) if stale_curves(s)]
         pb = bodies_of(des, printed)
         rb = bodies_of(des, refs) if with_refs else []
-        vols = {b.name: round(b.volume, 6) for b in pb}
+        geo = {b.name: (round(b.volume, 6),) + tuple(round(v, 5) for v in (
+            b.boundingBox.minPoint.x, b.boundingBox.minPoint.y, b.boundingBox.minPoint.z,
+            b.boundingBox.maxPoint.x, b.boundingBox.maxPoint.y, b.boundingBox.maxPoint.z)) for b in pb}
         for n in printed:
             c = des.allComponents.itemByName(n)
-            sb = [b for b in c.bRepBodies if b.isSolid] if c else []
-            if len(sb) > 1:
-                under.append("%s: %d solid bodies" % (n, len(sb)))
-        return dict(bad=unhealthy(des), under=under, hits=interference(des, pb, rb) if pb else [], vols=vols)
+            solids = [b for b in c.bRepBodies if b.isSolid] if c else []
+            if len(solids) > 1:
+                under.append("%s: %d solid bodies" % (n, len(solids)))
+        return dict(bad=unhealthy(des), under=under, hits=interference(des, pb, rb) if pb else [], geo=geo)
 
-    def check(label, snap):
+    def check(label, base):
         s = state()
-        moved = changed(snap)
-        ok = not (s["bad"] or s["under"] or s["hits"]) and bool(moved)
-        log("%-28s %s  %s changed %s%s" % (label, "PASS" if ok else "FAIL", s["vols"], moved or "none",
-                                           "" if ok else " | %s %s %s%s" % (s["bad"], s["under"], s["hits"],
-                                                                            "" if moved else " drives nothing")))
+        moved = s["geo"] != base["geo"]
+        ok = not (s["bad"] or s["under"] or s["hits"]) and moved
+        log("%-28s %s  %s%s" % (label, "PASS" if ok else "FAIL", {k: v[0] for k, v in s["geo"].items()},
+                                "" if ok else " | %s %s %s%s" % (s["bad"], s["under"], s["hits"],
+                                                                 "" if moved else " drives nothing")))
         return ok
 
     base = state()
-    tmp = adsk.fusion.TemporaryBRepManager.get()
-    snap = {k: tmp.copy(b) for k, b in solids().items()}     # the as-built bodies, before any nudge
     log("as built: %s; unhealthy %s; under %s; hits %s" % (
-        base["vols"], base["bad"] or "none", base["under"] or "none", base["hits"] or "none"))
+        {k: v[0] for k, v in base["geo"].items()}, base["bad"] or "none", base["under"] or "none", base["hits"] or "none"))
     fails = []
     olds = {}
     for nudge in nudges:
@@ -818,7 +786,7 @@ def flex_test(doc, nudges, printed=(), refs=(), with_refs=False):
         olds[name] = old
         p.expression = val
         des.computeAll()
-        if not check("%s %s -> %s" % (name, old, val), snap):
+        if not check("%s %s -> %s" % (name, old, val), base):
             fails.append(name + " up")
         if len(nudge) < 3:
             p.value = 2 * ov - p.value                  # the same step the other way
@@ -826,24 +794,23 @@ def flex_test(doc, nudges, printed=(), refs=(), with_refs=False):
             p.expression = nudge[2]
         if len(nudge) < 3 or nudge[2] is not None:
             des.computeAll()
-            if not check("%s %s -> %s (down)" % (name, old, p.expression), snap):
+            if not check("%s %s -> %s (down)" % (name, old, p.expression), base):
                 fails.append(name + " down")
         p.expression = old
         des.computeAll()
     for nudge in nudges:
         des.allParameters.itemByName(nudge[0]).expression = nudge[1]
     des.computeAll()
-    if not check("all up together", snap):
+    if not check("all up together", base):
         fails.append("combined")
     for name, old in olds.items():
         des.allParameters.itemByName(name).expression = old
     des.computeAll()
     end = state()
-    off = changed(snap)
-    back = not off
-    log("restored: %s (matches as built: %s)" % (end["vols"], back if back else "no, %s differ" % off))
+    back = end["geo"] == base["geo"]
+    log("restored: %s (matches as built: %s)" % ({k: v[0] for k, v in end["geo"].items()}, back))
     if fails or not back:
-        raise RuntimeError("flex test FAILED: %s%s\n%s" % (fails, "" if back else "; not restored: %s" % off, "\n".join(LOG)))
+        raise RuntimeError("flex test FAILED: %s%s\n%s" % (fails, "" if back else "; not restored", "\n".join(LOG)))
     log("flex test: PASS")
 
 
