@@ -4,6 +4,7 @@ A build script defines DOC (the design's name), then calls these. Every helper w
 and model coordinates; the API's cm and sketch space stay inside this file. gate() raises,
 so a script that fails a check leaves nothing behind (one fusion_mcp_execute = one undo step).
 """
+import math
 import re
 import traceback
 
@@ -577,12 +578,15 @@ DEFAULT_NAME = re.compile(r"^(Sketch|Extrude|Revolve|Sweep|Loft|Fillet|Chamfer|H
                           r"RectangularPattern|CircularPattern|Combine|Split|Body|Component|Plane|Axis)\d+$")
 
 
-def gate(des, doc_name, first, budget, printed=(), refs=(), allow=(), edited=()):
+def gate(des, doc_name, first, budget, printed=(), refs=(), allow=(), edited=(), paths=()):
     """Raise unless: the right document; every sketch made here (new_sketch) or passed in `edited`
     fully constrained with no stale curves; the timeline healthy; no timeline item made here left
-    with a default name; each printed body the only solid body in its component; no interference.
+    with a default name; each printed body the only solid body in its component; no interference;
+    each part in `paths` goes in clear (path_check).
     The item `budget` is advisory: going over is logged, not failed.
-    allow: names of reference bodies a later, planned group clears (logged, not failed)."""
+    allow: names of reference bodies a later, planned group clears (logged, not failed).
+    paths: (part, direction[, distance mm]) per part that moves relative to the reference, from the
+    plan's Assembly lines; checked against every printed and reference component."""
     if not doc_is(app.activeDocument, doc_name):
         raise RuntimeError("gate: active document is %r" % app.activeDocument.name)
     des.computeAll()
@@ -619,6 +623,13 @@ def gate(des, doc_name, first, budget, printed=(), refs=(), allow=(), edited=())
             log("interference cleared by a later group: %s" % later)
         if hits:
             errs.append("interference: %s" % hits)
+    pcomps = sorted(set(b.parentComponent.name for b in printed))
+    rcomps = sorted(set(b.parentComponent.name for b in refs))
+    for spec in paths:
+        got = path_check(des, [spec[0]], spec[1], spec[2] if len(spec) > 2 else None,
+                         refs=rcomps, printed=pcomps, allow=allow, strict=False)
+        for part, (d, h) in got.items():
+            errs.append("path: %s blocked %.1f mm out along %s: %s" % (part, d, spec[1], h[:4]))
     if errs:
         raise RuntimeError("GATE FAILED:\n  " + "\n  ".join(errs) + "\n" + "\n".join(LOG))
 
@@ -690,10 +701,11 @@ def bodies_of(des, comp_names):
 
 
 # ---- whole-script harnesses ----
-def build_group(doc, title, fn, printed=(), refs=(), allow=()):
+def build_group(doc, title, fn, printed=(), refs=(), allow=(), paths=()):
     """The body of a group script: rerunning the last group replaces it; fn(des) builds the
     group's features and returns its item budget; then gate(), group, save. printed and refs
-    are component names (printed parts; reference bodies such as envelopes and the scan)."""
+    are component names (printed parts; reference bodies such as envelopes and the scan);
+    paths are the plan's Assembly lines as gate() takes them."""
     des = open_design(doc)
     tl = des.timeline
     last = tl.item(tl.count - 1)
@@ -703,7 +715,7 @@ def build_group(doc, title, fn, printed=(), refs=(), allow=()):
     first = des.timeline.count
     budget = fn(des)
     pb = bodies_of(des, printed)
-    gate(des, doc, first, budget, printed=pb, refs=bodies_of(des, refs), allow=allow)
+    gate(des, doc, first, budget, printed=pb, refs=bodies_of(des, refs), allow=allow, paths=paths)
     group(des, first, title)
     for b in pb:
         log("%s volume %.3f cm3" % (b.name, b.volume))
@@ -800,6 +812,180 @@ def flex_test(doc, nudges, printed=(), refs=(), with_refs=False):
     if fails or not back:
         raise RuntimeError("flex test FAILED: %s%s\n%s" % (fails, "" if back else "; not restored", "\n".join(LOG)))
     log("flex test: PASS")
+
+
+# ---- assembly path: can each part get to where it sits ----
+AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+
+
+def _unit(direction):
+    """(x, y, z) or "+X" / "-Z" (model axes) as a unit tuple."""
+    if isinstance(direction, str):
+        s = direction.strip().upper()
+        sign = -1.0 if s.startswith("-") else 1.0
+        return tuple(sign * c for c in AXES[s.lstrip("+-")])
+    n = sum(c * c for c in direction) ** 0.5
+    if n == 0:
+        raise ValueError("path_check: zero direction")
+    return tuple(c / n for c in direction)
+
+
+def _bounds(bodies):
+    """((xmin, ymin, zmin), (xmax, ymax, zmax)) in cm around every body."""
+    bs = [b.boundingBox for b in bodies]
+    return (tuple(min(getattr(x.minPoint, k) for x in bs) for k in "xyz"),
+            tuple(max(getattr(x.maxPoint, k) for x in bs) for k in "xyz"))
+
+
+def _span(box, u):
+    """Least and greatest of the box's corners projected on u."""
+    lo, hi = box
+    v = [x * u[0] + y * u[1] + z * u[2] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    return min(v), max(v)
+
+
+def _swept(box, w, d):
+    """The box together with itself moved d along w."""
+    lo, hi = box
+    return (tuple(min(lo[i], lo[i] + w[i] * d) for i in range(3)),
+            tuple(max(hi[i], hi[i] + w[i] * d) for i in range(3)))
+
+
+def _meets(a, b, pad=1e-3):
+    return all(a[0][i] - pad <= b[1][i] and b[0][i] - pad <= a[1][i] for i in range(3))
+
+
+def world_bodies(des, comp_names):
+    """Solid bodies of the named components where they sit in the assembly: a root-component body
+    as it is, any other as its proxy in each occurrence. A component not built yet is skipped."""
+    root = des.rootComponent
+    out = []
+    for n in comp_names:
+        c = des.allComponents.itemByName(n)
+        if c is None:
+            continue
+        solids = [b for b in c.bRepBodies if b.isSolid]
+        if c == root:
+            out += solids
+            continue
+        occs = root.allOccurrencesByComponent(c)
+        for i in range(occs.count):
+            out += [b.createForAssemblyContext(occs.item(i)) for b in solids]
+    return out
+
+
+def _path_hits(des, mov, others, allow):
+    """Overlaps between a moving part's bodies and the others, matched by body name: Fusion may
+    hand a result's bodies back under another assembly path than the proxies passed in."""
+    if not others:
+        return []
+    ii = des.createInterferenceInput(coll(list(mov) + list(others)))
+    ii.areCoincidentFacesIncluded = False
+    names = set(b.name for b in mov)
+    out = []
+    for r in des.analyzeInterference(ii):
+        a, b = r.entityOne.name, r.entityTwo.name
+        if (a in names) == (b in names):            # two others (the gate's business) or the part itself
+            continue
+        mine, other = (a, b) if a in names else (b, a)
+        if other not in allow:
+            out.append("%s x %s: %.4f cm3" % (mine, other, r.interferenceBody.volume))
+    return out
+
+
+def _place(occ, t0, w, d):
+    m = t0.copy()
+    v = m.translation
+    v.x, v.y, v.z = v.x + w[0] * d, v.y + w[1] * d, v.z + w[2] * d
+    m.translation = v
+    occ.transform2 = m
+
+
+def path_check(des, parts, direction, distance=None, step=2.0, refs=(), printed=(), allow=(),
+               expect_block=False, strict=True):
+    """Assembly path. Each part in `parts` (a component name with one occurrence) is backed out,
+    one part at a time, against `direction`: the way it travels going in ((x, y, z) or "+Y"). At
+    the seat and every `step` mm out to `distance` mm, its bodies are checked for interference with
+    the bodies of `refs` and of the other `printed` components (component names). distance None
+    means until it is clear of everything ahead of it. Bodies named in `allow` are ignored. Each
+    move must show in the part's bounding box, or the check raises UNKNOWN (a joint or ground may
+    hold it); the occurrence's transform and grounding are restored after each part. A step skips
+    an obstacle when the part's wall plus the obstacle, measured along the path, is thinner than
+    the step. Returns {part: (mm out at the first block, hits)}; raises on a block when `strict`.
+    expect_block (a negative test): raises unless every part blocks."""
+    u = _unit(direction)
+    w = (-u[0], -u[1], -u[2])                        # the way out
+    root = des.rootComponent
+    blocked = {}
+    for name in parts:
+        comp = des.allComponents.itemByName(name)
+        if comp is None:
+            raise RuntimeError("path_check: no component %r" % name)
+        occs = root.allOccurrencesByComponent(comp)
+        if occs.count != 1:
+            raise RuntimeError("path_check: %s has %d occurrences, expected one" % (name, occs.count))
+        occ = occs.item(0)
+        mov = [b.createForAssemblyContext(occ) for b in comp.bRepBodies if b.isSolid]
+        if not mov:
+            raise RuntimeError("path_check: %s has no solid body" % name)
+        others = world_bodies(des, list(refs) + [p for p in printed if p != name])
+        same = set(b.name for b in mov) & set(b.name for b in others)
+        if same:
+            raise RuntimeError("path_check: %s shares body names %s with what it meets; hits are "
+                               "matched by name, so rename them" % (name, sorted(same)))
+        seat = _bounds(mov)
+        boxes = [(b, _bounds([b])) for b in others]
+        far = _bounds(mov + others)
+        reach = sum((far[1][i] - far[0][i]) ** 2 for i in range(3)) ** 0.5 + 1.0
+        ahead = [bb for b, bb in boxes if _meets(_swept(seat, w, reach), bb)]
+        back = _span(seat, w)[0]
+        clear = (max([_span(bb, w)[1] for bb in ahead] + [back]) - back) * 10 + step     # mm
+        dist = clear if distance is None else distance
+        if distance is not None and distance < clear:
+            log("path %s: %g mm stops %.1f mm short of clear" % (name, distance, clear - distance))
+        path = [(b, bb) for b, bb in boxes if _meets(_swept(seat, w, cm(dist)), bb)]
+        n = max(1, int(math.ceil(dist / step - 1e-9)))
+        stops = [0.0] + [min(dist, i * step) for i in range(1, n + 1)]
+        t0 = occ.transform2
+        grounded = occ.isGrounded
+        hit = None
+        try:
+            if grounded:
+                occ.isGrounded = False
+            for d in stops:
+                _place(occ, t0, w, cm(d))
+                now = _bounds(mov)
+                want = [[seat[k][i] + w[i] * cm(d) for i in range(3)] for k in (0, 1)]
+                if any(abs(now[k][i] - want[k][i]) > 1e-4 for k in (0, 1) for i in range(3)):
+                    raise RuntimeError("path_check UNKNOWN: %s did not move as set at %g mm (a joint or "
+                                       "ground may hold it); nothing was tested" % (name, d))
+                near = [b for b, bb in path if _meets(now, bb)]
+                hits = _path_hits(des, mov, near, allow) if near else []
+                if hits:
+                    hit = (d, hits)
+                    break
+        finally:
+            occ.transform2 = t0
+            if grounded:
+                occ.isGrounded = True
+        if any(abs(a - b) > 1e-4 for k in (0, 1) for a, b in zip(_bounds(mov)[k], seat[k])):
+            raise RuntimeError("path_check: %s not restored to its seat" % name)
+        if hit:
+            blocked[name] = hit
+            log("path %-16s in along %s: BLOCKED %.1f mm out%s: %s" % (
+                name, direction, hit[0], " (seated: gate() territory)" if hit[0] == 0 else "", hit[1][:4]))
+        else:
+            log("path %-16s in along %s: clear over %.1f mm (%d stops, %d bodies near the path)" % (
+                name, direction, dist, len(stops), len(path)))
+    if expect_block:
+        missed = [p for p in parts if p not in blocked]
+        if missed:
+            raise RuntimeError("path_check negative test FAILED: %s not blocked; the check is blind\n%s" % (
+                missed, "\n".join(LOG)))
+        log("path check negative test: PASS (blocked as expected)")
+    elif blocked and strict:
+        raise RuntimeError("PATH CHECK FAILED: %s\n%s" % (sorted(blocked), "\n".join(LOG)))
+    return blocked
 
 
 def mm_units(des, check=()):

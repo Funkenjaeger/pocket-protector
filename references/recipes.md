@@ -142,6 +142,37 @@ tray = T.bRepBodies.itemByName("Tray")
 chamfer(T, [(loop_edges(extreme_face(tray, (0, 0, 1)), True), "edgeCh")], "tray chamfers")
 ```
 
+## Assembly paths
+
+Each plan Assembly line becomes a `paths` entry: the part, the way it travels
+going in (`"+Y"` or a vector), and optionally how far out to start (mm; the
+default is clear of everything ahead of it). The gate backs each part out in
+steps, checks every step for interference with the references and the other
+printed parts, restores it, and fails on the first blocking step.
+
+```python
+build_group(DOC, "Tray: ribs", g_ribs, printed=("Tray", "Rail L", "Rail R"), refs=("Rack (not printed)",),
+            paths=[("Tray", "+Y"), ("Rail L", "-Z"), ("Rail R", "-Z")])
+path_check(des, ["Tray"], "+Y", step=1.0, refs=("Rack (not printed)",), printed=("Rail L",))   # on its own
+```
+
+The step must be thinner than the thinnest wall that crosses the path plus the
+thinnest obstacle along it, or the check steps over the clash (default 2 mm;
+each stop with a body nearby is one `analyzeInterference`). Hits are matched by
+body name, so a moving part's bodies need names no other body uses. A part
+held by a joint or ground does not move and the check reports UNKNOWN.
+
+A screw that must be driven: add a driver envelope component (a cylinder of
+the driver's diameter and length, standing on the screw head along its axis)
+and give it a path along the axis. Seated it shows whether the driver fits,
+and backed out whether it gets there.
+
+`tests/path_check_test.py` is the negative test: a tray whose rib sits behind
+a post passes the seated check, and must block when it goes in from the front
+and pass when it drops in from above. It builds its own unsaved design and
+closes it; run it with `tools/fx.py build tests/path_check_test.py` after any
+change to `path_check`.
+
 ## Flex test, units, tidy
 
 ```python

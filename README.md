@@ -15,9 +15,10 @@ the sources disagree, the rule says which way it leans.
 | Path | What it is |
 |---|---|
 | `SKILL.md` | the skill: steps, rules, the modeling-plan template, the checks, and Fusion API pitfalls |
-| `lib/fusion_helpers.py` | helpers prepended to every build script: constrained rectangles, offsets, circles, profile picking, extrudes, patterns, fillets, and `gate()` |
+| `lib/fusion_helpers.py` | helpers prepended to every build script: constrained rectangles, offsets, circles, profile picking, extrudes, patterns, fillets, `gate()` and `path_check()` |
 | `tools/fx.py` | a small client for Fusion's MCP server: run a script or a build script with the helpers prepended, take a screenshot |
-| `references/recipes.md` | short code patterns: a group script, the skeleton, part outlines, holes on shared points, patterned slots, ribs, finish, the flex test |
+| `references/recipes.md` | short code patterns: a group script, the skeleton, part outlines, holes on shared points, patterned slots, ribs, finish, assembly paths, the flex test |
+| `tests/path_check_test.py` | the negative test for `path_check()`: a part that passes the seated check but cannot go in must block |
 
 ## Install
 
@@ -36,7 +37,8 @@ and why the forward should be closed after use.
    and waits for approval.
 2. It builds the skeleton, then one timeline group per script. Each script ends with `gate()`:
    every sketch fully constrained, no stale curves, a healthy timeline, no interference with the
-   reference bodies, within the group's item budget. A failed gate rolls the whole script back.
+   reference bodies, each moving part clear along its way in, within the group's item budget. A
+   failed gate rolls the whole script back.
 3. After new work, a flex test nudges the driving parameters, checks the model rebuilds, and
    restores them.
 

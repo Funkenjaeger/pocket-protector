@@ -102,12 +102,18 @@ user's live Fusion, on their screen.
    in the change report. `build_group()` replaces a group only when rerun
    straight after building it; a later change sets values or edits sketches in
    place (append them to `EDITED_SKETCHES` so the gate checks them).
+10. **Parts must go in, not just sit.** A seated clash check passes a rib that
+    cannot get past a post. Every part that moves relative to the reference
+    gets its plan's Assembly line as a path check (`build_group(paths=...)`,
+    `path_check()`); a screw that must be driven gets a driver envelope
+    checked the same way.
 
 ## Modeling plan template
 
 ```
 Design: <file name>, project <Fusion project>
 Parts: <component> — prints <orientation>; located from <skeleton items>
+Assembly: <part> enters along <dir> from <where>
 Parameters: <name> = <value> — <why it is likely to be tuned>
 Skeleton: <sketch> on <plane>: <what it holds, how it is constrained>
 Timeline groups (budget):
@@ -126,7 +132,8 @@ Checks: <interference pairs>, <flex parameters and nudges>
 - No timeline item the script made keeps a default name ("Extrude12").
 - Each printed component holds exactly one solid body.
 - No interference between printed parts and the reference bodies
-  (`areCoincidentFacesIncluded = False`).
+  (`areCoincidentFacesIncluded = False`), seated and, for each part in
+  `paths`, at every step of its way in.
 - The item count against the plan's budget is logged; going over is a
   question for the change report, not a failure.
 
@@ -156,16 +163,9 @@ from the plan, gate results, and the flex test result when one ran.
   `geometricConstraints.createOffsetInput` and `addOffset2`, whose
   OffsetConstraint carries its dimension. A positive value offsets to the right
   of the curves' direction, so `offset()` checks the side and flips if needed.
-- A construction diagonal with a MidPoint constraint centers a rectangle
-  without position dimensions (`rect(center=...)`).
-- Crossing ribs enclose empty cells that are profiles too: pick rib profiles by
-  containment in a rib rectangle, never as "everything else".
 - Observed: a face sketch's `referencePlane` throws unless the timeline is
   rolled back (the docs say only that it is valid when `isParametric`); read
   its frame (`xDirection`, `yDirection`, `origin`) instead.
-- Pattern compute: Optimized is fastest, Identical is for when Optimized is
-  not possible, and Adjust (per-instance extents) is slowest. `pattern()`
-  tries them in that order and logs the one that held.
 - Observed: `createInterferenceInput` refuses fewer than two bodies;
   `interference()` returns no hits then.
 - A new design may default to inches, which turns every numeric dimension into
