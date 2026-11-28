@@ -43,8 +43,10 @@ user's live Fusion, on their screen.
 4. **Flex test** after new work and major revisions (not every save): nudge the
    driving parameters up, down and all together, recompute, check, restore
    (`flex_test()`). A nudge must change the parts; one that changes nothing
-   drives nothing and fails. Done when every nudge rebuilt healthy, one solid
-   per part, and the model is back at its own volumes.
+   drives nothing and fails. "Changed" is a Boolean difference against a copy
+   of each part taken first, so a nudge that only moves a hole counts. Done
+   when every nudge rebuilt healthy, one solid per part, and every part is
+   Boolean-equal to its as-built copy again.
 5. **Save and show.** Save with a version comment naming the group; a
    screenshot goes with any change to the outside shape.
 
@@ -166,6 +168,13 @@ from the plan, gate results, and the flex test result when one ran.
 - Observed: a face sketch's `referencePlane` throws unless the timeline is
   rolled back (the docs say only that it is valid when `isParametric`); read
   its frame (`xDirection`, `yDirection`, `origin`) instead.
+- Volume, area, center of mass and the bounding box can all miss a feature that
+  only moves (a hole and its boss sliding across a flat floor, a symmetric
+  pair moving apart). To ask whether a body changed, copy it first
+  (`TemporaryBRepManager.get().copy(body)`) and take the Boolean difference
+  both ways against the copy (`_body_diff`). Observed: volume readings jitter
+  across recomputes (about 0.02 mm3 on a patterned part), so never compare
+  volumes for equality either.
 - Observed: `createInterferenceInput` refuses fewer than two bodies;
   `interference()` returns no hits then.
 - A new design may default to inches, which turns every numeric dimension into
