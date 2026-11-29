@@ -186,7 +186,7 @@ drop_last_group(DOC, "Box: vents")        # undo a group built out of order
 value sets the down value; `None` skips it when the mirrored value is not a
 real size), then all together. It raises when a nudge leaves anything
 unhealthy, under-constrained, stale, interfering or split into extra bodies,
-when a nudge changes no printed body, or when the design does not come back.
+when a nudge changes no printed body, or when the design is not restored.
 Both are judged by a Boolean difference both ways against a copy of each
 printed body taken before the first nudge (over 1e-7 cm3 is a change), so a
 nudge that only translates a hole counts, and volume jitter between recomputes

@@ -9,9 +9,9 @@ The model carries the design intent; a script is only how it gets typed in. A
 design is right when the user can change one driving value in Fusion's timeline
 and everything that should follow it does, with no script rerun. Code
 patterns for the usual sketches and for the group, flex and finish scripts are
-in `references/recipes.md`. The rules come from one enclosure project checked
-against published guidance (sources in `README.md`); API behavior marked
-"observed" was seen in Fusion 2706.1.17 and is not documented by Autodesk.
+in `references/recipes.md`. The rules follow published guidance (sources in
+`README.md`); API behavior marked "observed" was seen in Fusion 2706.1.17 and
+is not documented by Autodesk.
 
 ## Reaching Fusion
 
@@ -104,7 +104,7 @@ user's live Fusion, on their screen.
    in the change report. `build_group()` replaces a group only when rerun
    straight after building it; a later change sets values or edits sketches in
    place (append them to `EDITED_SKETCHES` so the gate checks them).
-10. **Parts must go in, not just sit.** A seated clash check passes a rib that
+10. **Parts must go in.** A seated clash check passes a rib that
     cannot get past a post. Every part that moves relative to the reference
     gets its plan's Assembly line as a path check (`build_group(paths=...)`,
     `path_check()`); a screw that must be driven gets a driver envelope
@@ -161,7 +161,7 @@ from the plan, gate results, and the flex test result when one ran.
   profile with `profiles_smallest`, never `profiles_all`.
 - Pick profiles in a busy XY sketch by the smallest bounding box holding a point
   (`profile_at`): ranking by area picks a wall ring over the pocket inside it.
-- `Sketch.offset` is retired (September 2024): `offset()` uses
+- `Sketch.offset` is retired: `offset()` uses
   `geometricConstraints.createOffsetInput` and `addOffset2`, whose
   OffsetConstraint carries its dimension. A positive value offsets to the right
   of the curves' direction, so `offset()` checks the side and flips if needed.
